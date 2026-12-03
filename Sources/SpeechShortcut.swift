@@ -1,6 +1,6 @@
 import Foundation
 
-struct SpeechShortcut {
+struct SpeechShortcut: Equatable {
     let keyCode: UInt16
     let modifiers: UInt32
 
@@ -14,6 +14,7 @@ struct SpeechShortcut {
     }
 
     static func current() -> SpeechShortcut? {
+        CFPreferencesAppSynchronize("com.apple.speech.synthesis.general.prefs" as CFString)
         guard let domain = UserDefaults.standard.persistentDomain(forName: "com.apple.speech.synthesis.general.prefs"),
               (domain["SpokenUIUseSpeakingHotKeyFlag"] as? NSNumber)?.boolValue == true,
               let value = domain["SpokenUIUseSpeakingHotKeyCombo"] as? NSNumber else { return nil }

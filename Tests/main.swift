@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 let cases: [(String, String, String)] = [
     ("expanded URL", "Код на GitHub (https://example.com/repo). Продолжим.", "Код на GitHub. Продолжим."),
@@ -32,6 +33,62 @@ let cases: [(String, String, String)] = [
     ("symbol separator", "Начало\n---\nКонец", "Начало\n\nКонец")
 ]
 var failures = 0
+if CommandLine.arguments.contains("--clipboard") {
+    // A private, named pasteboard: the user's system clipboard is never touched.
+    let board = NSPasteboard(name: .init("CleanRead.tests." + UUID().uuidString))
+    let item = NSPasteboardItem()
+    item.setString("original text", forType: .string)
+    item.setString("<b>original text</b>", forType: .html)
+    board.clearContents()
+    board.writeObjects([item])
+    if let snapshot = SelectionReader.ClipboardSnapshot(board) {
+        board.clearContents()
+        board.setString("temporary copy", forType: .string)
+        let copyCount = board.changeCount
+        snapshot.restore(board, ifUnchanged: copyCount)
+        if board.string(forType: .string) != "original text" || board.string(forType: .html) != "<b>original text</b>" {
+            print("FAIL clipboard representation restoration"); failures += 1
+        }
+        let priorCount = board.changeCount
+        board.clearContents()
+        board.setString("newer user data", forType: .string)
+        snapshot.restore(board, ifUnchanged: priorCount)
+        if board.string(forType: .string) != "newer user data" { print("FAIL newer clipboard preservation"); failures += 1 }
+    } else { print("FAIL clipboard snapshot"); failures += 1 }
+    board.clearContents()
+    let empty = SelectionReader.ClipboardSnapshot(board)!
+    board.setString("temporary", forType: .string)
+    empty.restore(board, ifUnchanged: board.changeCount)
+    if board.string(forType: .string) != nil { print("FAIL empty clipboard restoration"); failures += 1 }
+    board.releaseGlobally()
+    print("Private pasteboard restoration checks: \(failures == 0 ? "PASS" : "FAIL")")
+}
+var gate = ShortcutGate()
+let systemShortcut = SpeechShortcut.decode(2092)!
+func checkGate(_ expected: ShortcutGate.Decision, key: UInt16 = 44, modifiers: UInt32 = 2048,
+               down: Bool = true, repeated: Bool = false, own: Bool = false,
+               shortcut: SpeechShortcut? = systemShortcut, busy: Bool = false) {
+    let actual = gate.decide(key: key, modifiers: modifiers, down: down, repeated: repeated,
+                             ownEvent: own, shortcut: shortcut, busy: busy)
+    if actual != expected { print("FAIL shortcut gate: \(actual), expected \(expected)"); failures += 1 }
+}
+checkGate(.pass, key: 15, modifiers: 6144) // obsolete Control+Option+R
+checkGate(.pass, modifiers: 0) // ordinary slash
+checkGate(.pass, modifiers: 2560) // extra Shift must not match
+checkGate(.read)
+checkGate(.consume, repeated: true)
+checkGate(.pass, own: true) // replay to macOS must not recurse
+checkGate(.pass, down: false, own: true)
+checkGate(.consume, modifiers: 0, down: false) // released modifier before the key
+checkGate(.read)
+checkGate(.consume, down: false, shortcut: nil) // setting disabled while key held
+checkGate(.pass, shortcut: nil)
+checkGate(.consume, busy: true)
+checkGate(.consume, down: false)
+checkGate(.read, key: 53, shortcut: SpeechShortcut.decode(2101))
+gate.reset()
+checkGate(.pass, key: 53, down: false)
+print("15 shortcut gate transitions checked")
 if SpeechShortcut.decode(2092)?.keyCode != 44 || SpeechShortcut.decode(2092)?.modifiers != 2048 { failures += 1 }
 if SpeechShortcut.decode(2101)?.keyCode != 53 { failures += 1 }
 for invalid in [-1, 44, 0, 0xFFFF, 0x80000000] {
